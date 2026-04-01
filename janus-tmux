@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SESSION="Janus"
+DEFAULT_CWD="$HOME/dev/TTD.Infra.Janus"
+WORKTREES=()
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -w|--worktree)
+            WORKTREES+=("$2")
+            shift 2
+            ;;
+        *)
+            echo "Usage: janus-tmux [-w <path>] [-w <path>] ..." >&2
+            exit 1
+            ;;
+    esac
+done
+
+# If session exists, just attach
+if tmux has-session -t "$SESSION" 2>/dev/null; then
+    exec tmux attach-session -t "$SESSION"
+fi
+
+# Helper: create a "Util" window with 4 panes
+create_util_window() {
+    local target="$1"  # session:window_index
+    local base="$2"
+    local client_app="$base/src/TTD.Infra.Janus.Web/ClientApp"
+
+    # starts as one pane (top-left) at base
+    tmux send-keys -t "$target" "cd '$base'" Enter
+
+    # split right for top-right
+    tmux split-window -h -t "$target" -c "$client_app"
+
+    # split top-left down for bottom-left
+    tmux split-window -v -t "$target.0" -c "$base"
+
+    # split top-right down for bottom-right
+    tmux split-window -v -t "$target.2" -c "$base"
+
+    # select top-left
+    tmux select-pane -t "$target.0"
+}
+
+# --- Create session with first window: Janus Util ---
+tmux new-session -d -s "$SESSION" -n "Janus Util" -c "$DEFAULT_CWD"
+create_util_window "$SESSION:0" "$DEFAULT_CWD"
+
+# --- Window 2: Janus Claude ---
+tmux new-window -a -t "$SESSION" -n "Janus Claude" -c "$DEFAULT_CWD"
+
+# --- Window 3: Scratch ---
+tmux new-window -a -t "$SESSION" -n "Scratch" -c "$HOME"
+
+# --- Worktree windows ---
+for wt in ${WORKTREES[@]+"${WORKTREES[@]}"}; do
+    wt_path="$(cd "$wt" 2>/dev/null && pwd || echo "$wt")"
+    wt_name="$(basename "$wt_path")"
+
+    idx=$(tmux new-window -a -t "$SESSION" -n "$wt_name Util" -c "$wt_path" -P -F '#{window_index}')
+    create_util_window "$SESSION:$idx" "$wt_path"
+
+    tmux new-window -a -t "$SESSION" -n "$wt_name Claude" -c "$wt_path"
+done
+
+# Select the first window and attach
+tmux select-window -t "$SESSION:0"
+exec tmux attach-session -t "$SESSION"
